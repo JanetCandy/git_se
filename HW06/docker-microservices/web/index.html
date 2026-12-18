@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Docker Microservices Dashboard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 32px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
+    .card { background: #1e293b; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+    button { background: #38bdf8; color: #0f172a; border: none; border-radius: 6px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+    input { padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin-right: 8px; }
+    pre { background: #020617; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Docker 微服務控制台</h1>
+  <p>反向代理：Nginx (:8080)｜資料庫：PostgreSQL 16｜服務：Python (FastAPI)、Node.js (Express)、Rust (Axum)</p>
+
+  <div class="card">
+    <h2>1. 服務健康與跨服務彙整</h2>
+    <div class="row">
+      <button onclick="checkHealth()">檢查全部健康狀態</button>
+      <input id="calcN" type="number" value="10000" min="1" max="100000" />
+      <button onclick="runAggregate()">呼叫 Python → Node & Rust</button>
+    </div>
+    <pre id="healthOut">尚未查詢</pre>
+  </div>
+
+  <div class="card">
+    <h2>2. PostgreSQL 筆記（Python API）</h2>
+    <div class="row">
+      <input id="noteTitle" placeholder="標題" />
+      <input id="noteContent" placeholder="內容" />
+      <button onclick="addNote()">新增筆記</button>
+      <button onclick="loadNotes()">重新載入</button>
+    </div>
+    <pre id="notesOut">尚未載入</pre>
+  </div>
+
+  <script>
+    async function checkHealth() {
+      const [py, nd, rs] = await Promise.all([
+        fetch("/api/health").then(r => r.json()),
+        fetch("/node/health").then(r => r.json()),
+        fetch("/rust/health").then(r => r.json()),
+      ]);
+      document.getElementById("healthOut").textContent = JSON.stringify({ py, nd, rs }, null, 2);
+    }
+
+    async function runAggregate() {
+      const n = document.getElementById("calcN").value || 1000;
+      const res = await fetch(`/api/aggregate?n=${encodeURIComponent(n)}`);
+      document.getElementById("healthOut").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function loadNotes() {
+      const res = await fetch("/api/notes");
+      document.getElementById("notesOut").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function addNote() {
+      const title = document.getElementById("noteTitle").value.trim();
+      const content = document.getElementById("noteContent").value.trim();
+      if (!title || !content) return;
+      await fetch("/api/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, content }),
+      });
+      document.getElementById("noteTitle").value = "";
+      document.getElementById("noteContent").value = "";
+      await loadNotes();
+    }
+
+    checkHealth();
+    loadNotes();
+  </script>
+</body>
+</html>
