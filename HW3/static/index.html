@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Cost Guard — AI 成本守衛</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { background: #1e293b; padding: 16px 24px; font-size: 18px; font-weight: 700; }
+    .wrap { max-width: 1080px; margin: 24px auto; padding: 0 16px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 20px; }
+    .card { background: #1e293b; border-radius: 8px; padding: 18px; margin-bottom: 20px; }
+    .kpi { font-size: 28px; font-weight: 700; color: #38bdf8; margin-top: 6px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #334155; font-size: 13px; text-align: left; }
+    input, select, button { padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin-right: 8px; }
+    button { background: #0284c7; border: none; cursor: pointer; font-weight: 600; }
+    .blocked { color: #f87171; font-weight: 700; }
+    .allowed { color: #4ade80; }
+  </style>
+</head>
+<body>
+  <header>LLM Cost Guard — AI API 預算牆與路由代理</header>
+  <div class="wrap">
+    <div class="grid">
+      <div class="card"><div>累計花費 (USD)</div><div id="kpiCost" class="kpi">$0.0000</div></div>
+      <div class="card"><div>放行請求數</div><div id="kpiAllowed" class="kpi">0</div></div>
+      <div class="card"><div>預算阻擋數</div><div id="kpiBlocked" class="kpi">0</div></div>
+    </div>
+
+    <div class="card">
+      <h3>專案預算設定</h3>
+      <input id="proj" placeholder="專案名稱" value="default" />
+      <input id="daily" type="number" step="0.01" value="5.0" placeholder="日上限 USD" />
+      <input id="monthly" type="number" step="0.1" value="100.0" placeholder="月上限 USD" />
+      <label><input id="downgrade" type="checkbox" checked /> 達 80% 自動降級</label>
+      <button onclick="saveBudget()">儲存預算</button>
+      <button onclick="sendTestReq()">送出測試請求</button>
+    </div>
+
+    <div class="card">
+      <h3>專案額度清單</h3>
+      <table>
+        <thead><tr><th>專案</th><th>日上限</th><th>月上限</th><th>自動降級</th></tr></thead>
+        <tbody id="budgetRows"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>最近請求紀錄</h3>
+      <table>
+        <thead><tr><th>時間</th><th>專案</th><th>請求模型</th><th>實際模型</th><th>Tokens</th><th>費用</th><th>狀態</th></tr></thead>
+        <tbody id="logRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    async function refresh() {
+      const res = await fetch("/api/dashboard");
+      const data = await res.json();
+      document.getElementById("kpiCost").textContent = "$" + Number(data.totals.total_cost).toFixed(4);
+      document.getElementById("kpiAllowed").textContent = data.totals.allowed_count;
+      document.getElementById("kpiBlocked").textContent = data.totals.blocked_count;
+
+      document.getElementById("budgetRows").innerHTML = data.budgets.map(b => `
+        <tr><td>${b.project}</td><td>$${b.daily_limit_usd}</td><td>$${b.monthly_limit_usd}</td><td>${b.auto_downgrade ? "開啟" : "關閉"}</td></tr>
+      `).join("");
+
+      document.getElementById("logRows").innerHTML = data.logs.map(l => `
+        <tr>
+          <td>${l.day_key}</td>
+          <td>${l.project}</td>
+          <td>${l.requested_model}</td>
+          <td>${l.effective_model}</td>
+          <td>${l.prompt_tokens + l.completion_tokens}</td>
+          <td>$${Number(l.cost_usd).toFixed(6)}</td>
+          <td class="${l.status}">${l.status}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function saveBudget() {
+      await fetch("/api/budgets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project: document.getElementById("proj").value,
+          daily_limit_usd: Number(document.getElementById("daily").value),
+          monthly_limit_usd: Number(document.getElementById("monthly").value),
+          auto_downgrade: document.getElementById("downgrade").checked,
+        }),
+      });
+      refresh();
+    }
+
+    async function sendTestReq() {
+      const project = document.getElementById("proj").value || "default";
+      await fetch("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Project": project },
+        body: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hello" }], max_tokens: 100 }),
+      });
+      refresh();
+    }
+    refresh();
+  </script>
+</body>
+</html>

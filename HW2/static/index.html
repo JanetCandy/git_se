@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>金門大學校務系統模擬版 (NQU SIS)</title>
+  <style>
+    body { font-family: "Noto Sans TC", sans-serif; margin: 0; background: #f4f6f9; color: #222; }
+    header { background: #0b3d60; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; }
+    .container { max-width: 1040px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 10px 8px; text-align: left; font-size: 14px; }
+    th { background: #f8fafc; }
+    button { padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; background: #0b3d60; color: #fff; }
+    button.danger { background: #b91c1c; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 4px; margin-right: 8px; }
+    .msg { padding: 10px 14px; border-radius: 4px; margin-bottom: 12px; display: none; }
+    .msg.ok { display: block; background: #dcfce7; color: #166534; }
+    .msg.err { display: block; background: #fee2e2; color: #991b1b; }
+    .hidden { display: none; }
+    .stats { display: flex; gap: 24px; margin-top: 8px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>國立金門大學 校務系統模擬版 (NQU SIS)</div>
+    <div id="userBar" class="hidden">
+      <span id="userInfo"></span>
+      <button onclick="logout()" style="margin-left:12px;background:#334155;">登出</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div id="msgBox" class="msg"></div>
+
+    <div id="loginCard" class="card">
+      <h2>學生登入</h2>
+      <p>預設帳號：<code>111410001</code> / 密碼：<code>1234</code>（或 <code>111410002</code> / <code>1234</code>）</p>
+      <input id="studentId" placeholder="學號" value="111410001" />
+      <input id="password" type="password" placeholder="密碼" value="1234" />
+      <button onclick="login()">登入</button>
+    </div>
+
+    <div id="appArea" class="hidden">
+      <div class="card">
+        <h2>課程查詢與加退選</h2>
+        <input id="searchInput" placeholder="搜尋課名、課號或教師" oninput="loadCourses()" />
+        <table>
+          <thead>
+            <tr>
+              <th>課號</th><th>課程名稱</th><th>教師</th><th>學分</th><th>時間</th><th>教室</th><th>人數</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="courseTable"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>已選課程、課表與成績</h2>
+        <div class="stats">
+          <span id="totalCredits">總學分：0</span>
+          <span id="avgScore">平均成績：-</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>課號</th><th>課程名稱</th><th>學分</th><th>星期/節次</th><th>教室</th><th>成績</th><th>退選</th>
+            </tr>
+          </thead>
+          <tbody id="enrollTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DAY_NAMES = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日" };
+    let token = localStorage.getItem("nqu_token") || "";
+
+    function showMsg(text, isErr = false) {
+      const el = document.getElementById("msgBox");
+      el.textContent = text;
+      el.className = "msg " + (isErr ? "err" : "ok");
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const opts = { method, headers: {} };
+      if (token) opts.headers["Authorization"] = "Bearer " + token;
+      if (body) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "請求失敗");
+      return data;
+    }
+
+    async function login() {
+      try {
+        const data = await api("/api/login", "POST", {
+          student_id: document.getElementById("studentId").value,
+          password: document.getElementById("password").value,
+        });
+        token = data.token;
+        localStorage.setItem("nqu_token", token);
+        showMsg(`歡迎，${data.student.name}（${data.student.department}）`);
+        await refreshAll();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    }
+
+    function logout() {
+      token = "";
+      localStorage.removeItem("nqu_token");
+      document.getElementById("appArea").classList.add("hidden");
+      document.getElementById("userBar").classList.add("hidden");
+      document.getElementById("loginCard").classList.remove("hidden");
+    }
+
+    async function loadCourses() {
+      const q = encodeURIComponent(document.getElementById("searchInput").value || "");
+      const data = await api(`/api/courses?q=${q}`);
+      const tbody = document.getElementById("courseTable");
+      tbody.innerHTML = data.courses.map(c => `
+        <tr>
+          <td>${c.code}</td>
+          <td>${c.title}</td>
+          <td>${c.instructor}</td>
+          <td>${c.credits}</td>
+          <td>週${DAY_NAMES[c.day_of_week]} (${c.periods})</td>
+          <td>${c.room}</td>
+          <td>${c.enrolled_count}/${c.capacity}</td>
+          <td>
+            ${c.is_enrolled
+              ? `<button disabled>已選</button>`
+              : `<button onclick="enroll('${c.code}')">加選</button>`}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function loadEnrollments() {
+      const data = await api("/api/enrollments");
+      document.getElementById("totalCredits").textContent = `總學分：${data.total_credits}`;
+      document.getElementById("avgScore").textContent = `平均成績：${data.average_score ?? "-"}`;
+      const tbody = document.getElementById("enrollTable");
+      tbody.innerHTML = data.enrollments.map(e => `
+        <tr>
+          <td>${e.code}</td>
+          <td>${e.title}</td>
+          <td>${e.credits}</td>
+          <td>週${DAY_NAMES[e.day_of_week]} (${e.periods})</td>
+          <td>${e.room}</td>
+          <td>${e.score ?? "未登錄"}</td>
+          <td><button class="danger" onclick="dropCourse('${e.code}')">退選</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function enroll(code) {
+      try {
+        const res = await api("/api/enroll", "POST", { course_code: code });
+        showMsg(res.message);
+        await refreshAll();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    }
+
+    async function dropCourse(code) {
+      try {
+        const res = await api("/api/drop", "POST", { course_code: code });
+        showMsg(res.message);
+        await refreshAll();
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    }
+
+    async function refreshAll() {
+      const me = await api("/api/me");
+      document.getElementById("loginCard").classList.add("hidden");
+      document.getElementById("appArea").classList.remove("hidden");
+      document.getElementById("userBar").classList.remove("hidden");
+      document.getElementById("userInfo").textContent = `${me.student.student_id} ${me.student.name}`;
+      await Promise.all([loadCourses(), loadEnrollments()]);
+    }
+
+    if (token) {
+      refreshAll().catch(() => logout());
+    }
+  </script>
+</body>
+</html>
