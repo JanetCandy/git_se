@@ -1,0 +1,9 @@
+[package]
+name = "janetcandy-diff-guard"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency diff risk scorer for coursework and CI checks"
+
+[lib]
+path = "src/lib.rs"

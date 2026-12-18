@@ -1,0 +1,8 @@
+{
+  "name": "@janetcandy/worker-diff-guard",
+  "version": "0.1.0",
+  "exports": "./src/index.ts",
+  "publish": {
+    "include": ["LICENSE", "README.md", "src/index.ts"]
+  }
+}
